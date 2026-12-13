@@ -120,10 +120,23 @@ fn a_build_command_with_help_prints_what_help_prints_for_it() {
         assert_eq!(text(&out.stdout), help(words), "{args:?}");
         assert!(out.stderr.is_empty(), "{args:?}: {}", text(&out.stderr));
     }
+    let sync_help = help(&["sync"]);
+    assert!(
+        sync_help.contains("--watch") && sync_help.contains("--interval"),
+        "{sync_help}"
+    );
+    // Local `danger plan` (without `--site`) prints its own usage instead of failing on `--help`.
+    for flag in ["--help", "-h"] {
+        let out = first().args(["danger", "plan", flag]).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{flag}: {}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), "usage: spacepress danger plan [dir] [--json]\n");
+        assert!(out.stderr.is_empty(), "{flag}: {}", text(&out.stderr));
+    }
     // Site commands and `wp` still hand --help to WP-CLI.
     let wp = fake_wp();
     for args in [
         &["abilities", "--help", "--site", "@test"][..],
+        &["danger", "plan", "--site", "@test", "--help"],
         &["wp", "--site", "@test", "plugin", "--help"],
     ] {
         let mut command = first();
@@ -632,18 +645,36 @@ fn build_quiet_prints_nothing_on_success() {
     let project = tempfile::tempdir().unwrap();
     std::fs::write(project.path().join("spacepress.config.ts"), CONFIG).unwrap();
     // The first build writes a migration, the line the summary would otherwise name.
-    let quiet = first()
-        .arg("build")
-        .arg(project.path())
-        .arg("--quiet")
-        .output()
-        .unwrap();
-    assert!(quiet.status.success(), "{}", text(&quiet.stderr));
-    assert_eq!(text(&quiet.stdout), "");
-    assert_eq!(text(&quiet.stderr), "");
+    for flag in ["--quiet", "-q"] {
+        let quiet = first().arg("build").arg(project.path()).arg(flag).output().unwrap();
+        assert!(quiet.status.success(), "{flag}: {}", text(&quiet.stderr));
+        assert_eq!(text(&quiet.stdout), "", "{flag}");
+        assert_eq!(text(&quiet.stderr), "", "{flag}");
+    }
     let summary = first().arg("build").arg(project.path()).output().unwrap();
     assert!(summary.status.success(), "{}", text(&summary.stderr));
     assert!(text(&summary.stdout).starts_with("built "), "{}", text(&summary.stdout));
+
+    // Warnings still print to stderr while stdout stays empty.
+    let warned = tempfile::tempdir().unwrap();
+    std::fs::write(
+        warned.path().join("spacepress.config.ts"),
+        r#"import { defineConfig, table, f } from "spacepress";
+export const notes = table({ title: f.text() }, { access: { read: "anyone" } });
+export default defineConfig({ name: "quietwarn", seed: true });
+"#,
+    )
+    .unwrap();
+    for flag in ["--quiet", "-q"] {
+        let quiet = first().arg("build").arg(warned.path()).arg(flag).output().unwrap();
+        assert!(quiet.status.success(), "{flag}: {}", text(&quiet.stderr));
+        assert_eq!(text(&quiet.stdout), "", "{flag}");
+        assert!(
+            text(&quiet.stderr).contains("warning: `seed: true`"),
+            "{flag}: {}",
+            text(&quiet.stderr)
+        );
+    }
 }
 
 /// `spacepress <site cmd> --site @lane` and `wp @lane spacepress <site cmd>` on one real WordPress: the same

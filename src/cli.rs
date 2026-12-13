@@ -83,11 +83,12 @@ pub fn help() -> String {
     out
 }
 
-/// `usage: first <name> <args>` for every table row whose name starts with `name`.
-fn usage(name: &str) -> Option<String> {
-    let lines: Vec<String> = table()
-        .into_iter()
-        .filter(|e| e.name == name || e.name.starts_with(&format!("{name} ")))
+/// `usage: spacepress <name> <args>` for every row in `entries` whose name starts with `name`.
+fn usage_in(entries: &[Entry], name: &str) -> Option<String> {
+    let prefix = format!("{name} ");
+    let lines: Vec<String> = entries
+        .iter()
+        .filter(|e| e.name == name || e.name.starts_with(&prefix))
         .map(|e| {
             format!("usage: spacepress {} {}", e.name, e.args)
                 .trim_end()
@@ -95,6 +96,11 @@ fn usage(name: &str) -> Option<String> {
         })
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// `usage: first <name> <args>` for every table row whose name starts with `name`.
+fn usage(name: &str) -> Option<String> {
+    usage_in(&table(), name)
 }
 
 /// `spacepress help <name>`'s text: the usage lines, and for `add` its modules.
@@ -110,8 +116,11 @@ fn usage_text(name: &str, text: String) -> String {
 /// `spacepress help <command>` prints. Site commands and `wp` forward their arguments, so WP-CLI
 /// answers their `--help`; nothing after `--` is read.
 fn command_help(command: &str, rest: &[String]) -> Option<String> {
-    let flags = rest.iter().take_while(|arg| *arg != "--");
-    if !flags.clone().any(|arg| arg == "--help" || arg == "-h") {
+    if !rest
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
         return None;
     }
     let entries = table();
@@ -121,15 +130,20 @@ fn command_help(command: &str, rest: &[String]) -> Option<String> {
         .into_iter()
         .chain([command.to_string()]);
     for name in names {
-        let Some(text) = usage(&name) else { continue };
+        let Some(text) = usage_in(&entries, &name) else {
+            continue;
+        };
         // An exact row decides the group (`abilities` is a site command, `abilities pull` a build
         // one); otherwise the rows the name starts (`styles` → `styles pull`).
         let build = match entries.iter().find(|e| e.name == name) {
             Some(entry) => entry.group == "build",
-            None => entries
-                .iter()
-                .filter(|e| e.name.starts_with(&format!("{name} ")))
-                .all(|e| e.group == "build"),
+            None => {
+                let prefix = format!("{name} ");
+                entries
+                    .iter()
+                    .filter(|e| e.name.starts_with(&prefix))
+                    .all(|e| e.group == "build")
+            }
         };
         return build.then(|| usage_text(&name, text));
     }
